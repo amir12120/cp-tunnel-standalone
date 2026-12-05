@@ -1,0 +1,51 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Syntax and validators
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every shell file parses
+        run: |
+          set -euo pipefail
+          for file in install.sh auto-install.sh; do
+            bash -n "$file"
+            echo "parsed: $file"
+          done
+
+      - name: shellcheck (errors)
+        run: |
+          shellcheck --version
+          shellcheck -S error install.sh auto-install.sh
+
+      - name: Remote scripts sent over SSH parse
+        run: python3 .github/scripts/check-heredocs.py
+
+      - name: Input validators
+        run: python3 .github/scripts/test-helpers.py
+
+      - name: Installer has no stale repository references
+        run: |
+          set -euo pipefail
+          ! grep -q "CyberPatcher/CP-Tunnel" install.sh
+          grep -q "repo='amir12120/cp-tunnel-standalone'" install.sh
+          echo "installer points at this repository"
+
+      - name: Scripts keep LF endings
+        run: |
+          set -euo pipefail
+          for file in install.sh auto-install.sh; do
+            if grep -q $'\r' "$file"; then echo "$file has CRLF"; exit 1; fi
+          done
+          echo "LF endings ok"

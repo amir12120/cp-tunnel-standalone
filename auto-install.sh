@@ -237,6 +237,32 @@ while ! valid_port "$DOWN_PORT"; do DOWN_PORT=$(ask "پورت معتبر نیس�
 LINK_PORT=$(ask "پورت اتصال بین دو سرور" 9443)
 while ! valid_port "$LINK_PORT"; do LINK_PORT=$(ask "پورت معتبر نیست (1-65535)"); done
 
+printf '\n%s\n' "حالا بگویید کدام پورت‌ها باید تانل شوند (اینباند پنل روی سرور خارج)."
+note "اگر پنل شما یک اینباند XHTTP روی 127.0.0.1:19101 دارد، همان را وارد کنید. مسیر باید با / شروع شود."
+PANEL_PATHS=()
+PANEL_PORTS=()
+
+ask_route() {
+  local path port existing
+  path=$(ask "مسیر (path) اینباند" "$1")
+  while ! [[ $path =~ ^/[A-Za-z0-9/_.-]*$ ]]; do
+    path=$(ask "مسیر باید با / شروع شود و بدون فاصله باشد" "$1")
+  done
+  for existing in "${PANEL_PATHS[@]:-}"; do
+    [[ $existing == "$path" ]] && die "مسیر $path قبلاً ثبت شده است."
+  done
+  port=$(ask "پورت لوکال همان اینباند روی سرور خارج" "$2")
+  while ! valid_port "$port"; do port=$(ask "پورت معتبر نیست (1-65535)" "$2"); done
+  PANEL_PATHS+=("$path")
+  PANEL_PORTS+=("$port")
+  ok "تانل: $path → 127.0.0.1:$port"
+}
+
+ask_route "$PANEL_PATH" "${PANEL_INBOUND##*:}"
+while yesno "اینباند/پورت دیگری هم تانل شود؟" n; do
+  ask_route "$PANEL_PATH" "${PANEL_INBOUND##*:}"
+done
+
 printf '\n%s\n' "برای نصب گرهٔ خارج به رمز همین کاربر نیاز داریم (فقط در همین اجرا استفاده و جایی ذخیره نمی‌شود)."
 EXIT_PASS=$(ask_secret "رمز $EXIT_USER@$EXIT_IP")
 
@@ -434,16 +460,22 @@ ok "گرهٔ آپلود نصب شد"
 # ------------------------------------------------------- ۸) پنل و تست‌ها ---
 step "۸/۸ — ثبت مسیر پنل و تست نهایی"
 
-if rsh "$EXIT_IP" "$SUDO cptunnel panel list 2>/dev/null | grep -q '$PANEL_PATH'" 2>/dev/null; then
-  note "مسیر پنل روی خروج از قبل ثبت بود"
-else
-  rsh "$EXIT_IP" "$SUDO cptunnel panel add '$PANEL_PATH' '$PANEL_INBOUND'" >/dev/null || warn "ثبت مسیر پنل روی خروج ناموفق بود"
-fi
-if cptunnel panel list 2>/dev/null | grep -q "$PANEL_PATH"; then
-  note "مسیر پنل روی آپلود از قبل ثبت بود"
-else
-  cptunnel panel add "$PANEL_PATH" - >/dev/null || warn "ثبت مسیر پنل روی آپلود ناموفق بود"
-fi
+for index in "${!PANEL_PATHS[@]}"; do
+  route=${PANEL_PATHS[$index]}
+  route_port=${PANEL_PORTS[$index]}
+  if rsh "$EXIT_IP" "$SUDO cptunnel panel list 2>/dev/null | grep -q '$route'" 2>/dev/null; then
+    note "مسیر $route روی خروج از قبل ثبت بود"
+  else
+    rsh "$EXIT_IP" "$SUDO cptunnel panel add '$route' '127.0.0.1:$route_port'" >/dev/null \
+      || warn "ثبت مسیر $route روی خروج ناموفق بود"
+  fi
+  if cptunnel panel list 2>/dev/null | grep -q "$route"; then
+    note "مسیر $route روی آپلود از قبل ثبت بود"
+  else
+    cptunnel panel add "$route" - >/dev/null || warn "ثبت مسیر $route روی آپلود ناموفق بود"
+  fi
+  ok "تانل $route → 127.0.0.1:$route_port ثبت شد"
+done
 
 systemctl restart cp-tunnel >/dev/null 2>&1 || true
 rsh "$EXIT_IP" "$SUDO systemctl restart cp-tunnel" >/dev/null 2>&1 || true
@@ -480,7 +512,9 @@ printf '%s\n' "${C_G}  نصب تمام شد${C_0}"
 printf '\n%s\n' "  گرهٔ ایران (upload):  $UP_DOMAIN:$UP_PORT"
 printf '%s\n'   "  گرهٔ خارج  (exit):   $DOWN_DOMAIN:$DOWN_PORT"
 printf '%s\n'   "  اتصال داخلی:         $LINK_DOMAIN:$LINK_PORT"
-printf '%s\n'   "  مسیر پنل:            $PANEL_PATH → $PANEL_INBOUND"
+for index in "${!PANEL_PATHS[@]}"; do
+  printf '%s\n' "  اینباند تانل‌شده:      ${PANEL_PATHS[$index]} → 127.0.0.1:${PANEL_PORTS[$index]}"
+done
 
 if [[ -n ${LINK:-} ]]; then
   printf '\n%s\n' "  لینک اولین کاربر (در اپ کلاینت وارد کنید):"
@@ -497,20 +531,23 @@ ${C_B}قدم‌های بعدی${C_0}
    ssh -p $EXIT_PORT -N -L 19090:127.0.0.1:19080 $EXIT_USER@$EXIT_IP
    سپس در مرورگر: http://127.0.0.1:19090
 
-۲) ساخت کاربر جدید (روی سرور خارج):
+۲) در پنل، اینباند XHTTP را روی همان مسیر و پورت ثبت‌شده بسازید
+   (مثلاً مسیر /connect/shop و listen روی 127.0.0.1:19101).
+
+۳) ساخت کاربر جدید (روی سرور خارج):
    sudo cptunnel user add NAME
    sudo systemctl restart cp-tunnel-core
    sudo cptunnel user link NAME
 
-۳) حذف کاربر:
+۴) حذف کاربر:
    sudo cptunnel user remove NAME
    sudo systemctl restart cp-tunnel-core
 
-۴) ارتقا در آینده (روی هر دو سرور):
+۵) ارتقا در آینده (روی هر دو سرور):
    curl -fL -o cp-install.sh https://raw.githubusercontent.com/$REPO/main/install.sh
    sudo bash cp-install.sh upgrade
 
-۵) گواهی‌ها هر ۹۰ روز خودکار تمدید می‌شوند و سرویس ری‌استارت می‌شود.
+۶) گواهی‌ها هر ۹۰ روز خودکار تمدید می‌شوند و سرویس ری‌استارت می‌شود.
    پوشهٔ /etc/letsencrypt و node.json را جای امن بکاپ بگیرید.
 
 ${C_D}پوشهٔ موقت حاوی کلیدها: $WORK  (در پایان خودکار پاک می‌شود)${C_0}

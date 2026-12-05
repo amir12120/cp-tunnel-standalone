@@ -1,0 +1,45 @@
+name: Cleanup Caches
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  purge:
+    name: Delete stored caches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete every cache of this repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          page=1
+          deleted=0
+          while :; do
+            body=$(curl -fsS \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$REPO/actions/caches?per_page=100&page=$page")
+            ids=$(printf '%s' "$body" | python3 -c 'import json,sys; data=json.load(sys.stdin); print("\n".join(str(item["id"]) for item in data.get("actions_caches", [])))')
+            if [ -z "$ids" ]; then
+              break
+            fi
+            while IFS= read -r id; do
+              [ -z "$id" ] && continue
+              code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/actions/caches/$id")
+              echo "cache $id -> $code"
+              deleted=$((deleted + 1))
+            done <<< "$ids"
+            page=$((page + 1))
+          done
+          echo "deleted caches: $deleted"

@@ -1,0 +1,94 @@
+name: Deploy Smoke Test
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-distribution:
+    name: Signed release is installable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer verifies the signed release end to end
+        run: |
+          set -euo pipefail
+          bash install.sh verify
+
+      - name: README download path serves the installer
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 \
+            https://raw.githubusercontent.com/amir12120/cp-tunnel-standalone/main/install.sh \
+            -o /tmp/cp-install.sh
+          grep -q "repo='amir12120/cp-tunnel-standalone'" /tmp/cp-install.sh
+          bash -n /tmp/cp-install.sh
+          echo "public install path ok"
+
+      - name: Every release asset is downloadable
+        run: |
+          set -euo pipefail
+          base=https://github.com/amir12120/cp-tunnel-standalone/releases/download/v1.0.2
+          for asset in cp-tunnel-linux-amd64.tar.gz cp-tunnel-linux-arm64.tar.gz \
+                       cp-tunnel-windows-amd64.zip README.md release-public.pem \
+                       SHA256SUMS SHA256SUMS.sig; do
+            code=$(curl -sIL -o /dev/null -w '%{http_code}' "$base/$asset")
+            echo "$asset -> $code"
+            [ "$code" = "200" ]
+          done
+
+      - name: Signature and hashes match the package
+        run: |
+          set -euo pipefail
+          base=https://github.com/amir12120/cp-tunnel-standalone/releases/download/v1.0.2
+          work=$(mktemp -d)
+          cd "$work"
+          for asset in release-public.pem SHA256SUMS SHA256SUMS.sig cp-tunnel-linux-amd64.tar.gz; do
+            curl -fsSL "$base/$asset" -o "$asset"
+          done
+          fingerprint=$(openssl pkey -pubin -in release-public.pem -outform DER | sha256sum | awk '{print $1}')
+          test "$fingerprint" = "3cc3ca28c9931e499ceb2d5f4a8166a7203e96d7d14431c8377823d57f3bfa10"
+          openssl dgst -sha256 -verify release-public.pem -signature SHA256SUMS.sig SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS
+          tar -xzf cp-tunnel-linux-amd64.tar.gz
+          test -x cp-tunnel-linux-amd64/cptunnel
+          test -f cp-tunnel-linux-amd64/install.sh
+          echo "package layout ok"
+
+      - name: Installer rejects unknown commands
+        run: |
+          set +e
+          bash install.sh nonsense >/dev/null 2>&1
+          code=$?
+          set -e
+          echo "exit code: $code"
+          test "$code" = "2"
+
+      - name: Installer refuses non-Linux hosts
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fakebin
+          cat > /tmp/fakebin/uname <<'FAKE'
+          #!/bin/sh
+          case "$1" in
+            -s) echo Darwin ;;
+            -m) echo x86_64 ;;
+            *) echo Darwin ;;
+          esac
+          FAKE
+          chmod +x /tmp/fakebin/uname
+          set +e
+          out=$(PATH="/tmp/fakebin:$PATH" bash install.sh verify 2>&1)
+          code=$?
+          set -e
+          echo "exit code: $code"
+          echo "$out"
+          test "$code" = "1"
+          grep -q "Use a Linux" <<< "$out"
