@@ -9,7 +9,7 @@
 روی یک دستگاه لینوکسی فایل نصب نسخهٔ ۱٫۰٫۲ را بگیرید. دستور اول فقط فایل را دانلود می‌کند. دستور دوم امضای انتشار و هش بستهٔ معماری دستگاه را بررسی و نسخه را چاپ می‌کند.
 
 ```bash
-curl -fL --retry 2 -o cp-install.sh https://raw.githubusercontent.com/amir12120/FREE-Tunnel/main/install.sh
+curl -fL --retry 2 -o cp-install.sh https://raw.githubusercontent.com/amir12120/cp-tunnel-standalone/main/install.sh
 bash cp-install.sh verify
 ```
 
@@ -34,7 +34,7 @@ sudo bash cp-install.sh install ./upload /etc/letsencrypt/live/up.example.org/fu
 نسخهٔ ۱٫۰٫۲ روی دو سرور خودتان اجرا می‌شود. برای شروع و ادامهٔ رله، ثبت نصب، تأیید ناشر، مجوز مرکزی یا تماس دوره‌ای وجود ندارد. این نسخه آدرس سرور و دامنهٔ ناشر را برای اجرای تونل به کار نمی‌برد. نسخه‌های ۱٫۰٫۰ و ۱٫۰٫۱ برای استفاده از این رفتار باید ارتقا پیدا کنند.
 
 ~~~bash
-curl -fL --retry 2 -o cp-install.sh https://raw.githubusercontent.com/amir12120/FREE-Tunnel/main/install.sh
+curl -fL --retry 2 -o cp-install.sh https://raw.githubusercontent.com/amir12120/cp-tunnel-standalone/main/install.sh
 sudo bash cp-install.sh upgrade
 ~~~
 
