@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-repo='CyberPatcher/CP-Tunnel'
+repo='amir12120/FREE-Tunnel'
 version='v1.0.2'
 fingerprint='3cc3ca28c9931e499ceb2d5f4a8166a7203e96d7d14431c8377823d57f3bfa10'
 case "$(uname -s):$(uname -m)" in Linux:x86_64) arch=amd64;; Linux:aarch64|Linux:arm64) arch=arm64;; *) echo "Use a Linux AMD64 or ARM64 host." >&2; exit 1;; esac
