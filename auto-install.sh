@@ -103,31 +103,35 @@ trap 'cleanup' EXIT
 
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15)
 EXIT_PASS=''
+EXIT_USER='root'
+EXIT_PORT='22'
+SUDO=''
+RSH_OPTS=("${SSH_OPTS[@]}" -p "$EXIT_PORT")
 
 rsh() { # rsh <ip> <command...>
   local ip=$1; shift
   if [[ -n $EXIT_PASS ]]; then
-    sshpass -p "$EXIT_PASS" ssh "${SSH_OPTS[@]}" "root@$ip" "$@"
+    sshpass -p "$EXIT_PASS" ssh "${RSH_OPTS[@]}" "$EXIT_USER@$ip" "$@"
   else
-    ssh "${SSH_OPTS[@]}" "root@$ip" "$@"
+    ssh "${RSH_OPTS[@]}" "$EXIT_USER@$ip" "$@"
   fi
 }
 
 rsh_tty() {
   local ip=$1; shift
   if [[ -n $EXIT_PASS ]]; then
-    sshpass -p "$EXIT_PASS" ssh -tt "${SSH_OPTS[@]}" "root@$ip" "$@"
+    sshpass -p "$EXIT_PASS" ssh -tt "${RSH_OPTS[@]}" "$EXIT_USER@$ip" "$@"
   else
-    ssh -tt "${SSH_OPTS[@]}" "root@$ip" "$@"
+    ssh -tt "${RSH_OPTS[@]}" "$EXIT_USER@$ip" "$@"
   fi
 }
 
 rput() { # rput <src> <ip> <dest>
   local src=$1 ip=$2 dest=$3
   if [[ -n $EXIT_PASS ]]; then
-    sshpass -p "$EXIT_PASS" scp -r -q "${SSH_OPTS[@]}" "$src" "root@$ip:$dest"
+    sshpass -p "$EXIT_PASS" scp -r -q -P "$EXIT_PORT" "${SSH_OPTS[@]}" "$src" "$EXIT_USER@$ip:$dest"
   else
-    scp -r -q "${SSH_OPTS[@]}" "$src" "root@$ip:$dest"
+    scp -r -q -P "$EXIT_PORT" "${SSH_OPTS[@]}" "$src" "$EXIT_USER@$ip:$dest"
   fi
 }
 
@@ -140,11 +144,12 @@ ${C_B}
   │        سرور ایران  ⇄  سرور خارج                  │
   └──────────────────────────────────────────────────┘${C_0}
 
-این برنامه روی ${C_G}سرور ایران${C_0} اجرا می‌شود و سرور خارج را از راه SSH می‌چیند.
+این برنامه روی ${C_G}سرور ایران${C_0} اجرا می‌شود و از راه SSH سرور خارج را هم می‌چیند؛
+اطلاعات ورود SSH سرور خارج را همین برنامه از شما می‌پرسد.
 
 قبل از شروع مطمئن شوید این‌ها را دارید:
   ۱) IP سرور ایران (همین سرور) و IP سرور خارج
-  ۲) رمز root سرور خارج
+  ۲) نام کاربری، رمز و پورت SSH سرور خارج
   ۳) سه نام دامنه در کلادفلر:
        • دامنهٔ آپلود  →  به IP ایران
        • دامنهٔ دانلود →  به IP خارج
@@ -197,6 +202,18 @@ printf '\n%s\n' "IP سرور خارج همان سروری است که پنل/ا�
 EXIT_IP=$(ask "IP سرور خارج (مثال: 45.90.12.34)")
 while ! valid_ipv4 "$EXIT_IP"; do EXIT_IP=$(ask "IP معتبر نیست، دوباره وارد کنید (مثال: 45.90.12.34)"); done
 
+printf '\n%s\n' "حالا اطلاعات ورود SSH سرور خارج را بدهید. همین‌ها برای ساخت گرهٔ خارج استفاده می‌شود."
+note "بیشتر سرویس‌دهنده‌ها کاربر root با پورت 22 دارند؛ اگر سرورتان کاربر دیگری دارد، همان را وارد کنید."
+EXIT_USER=$(ask "نام کاربری SSH سرور خارج" root)
+while ! [[ $EXIT_USER =~ ^[a-zA-Z0-9._-]+$ ]]; do EXIT_USER=$(ask "نام کاربری معتبر نیست، دوباره وارد کنید" root); done
+EXIT_PORT=$(ask "پورت SSH سرور خارج" 22)
+while ! valid_port "$EXIT_PORT"; do EXIT_PORT=$(ask "پورت معتبر نیست (1-65535)" 22); done
+RSH_OPTS=("${SSH_OPTS[@]}" -p "$EXIT_PORT")
+if [[ $EXIT_USER != root ]]; then
+  SUDO='sudo -n'
+  note "چون کاربر root نیست، دستورهای مدیریتی با sudo اجرا می‌شوند و باید بدون رمز مجاز باشد."
+fi
+
 IRAN_IP=$(curl -4 -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
 if valid_ipv4 "$IRAN_IP"; then
   note "IP عمومی این سرور (ایران): $IRAN_IP"
@@ -220,8 +237,8 @@ while ! valid_port "$DOWN_PORT"; do DOWN_PORT=$(ask "پورت معتبر نیس�
 LINK_PORT=$(ask "پورت اتصال بین دو سرور" 9443)
 while ! valid_port "$LINK_PORT"; do LINK_PORT=$(ask "پورت معتبر نیست (1-65535)"); done
 
-printf '\n%s\n' "برای نصب گرهٔ خارج به رمز root آن سرور نیاز داریم (فقط برای همین نصب استفاده می‌شود)."
-EXIT_PASS=$(ask_secret "رمز root سرور خارج")
+printf '\n%s\n' "برای نصب گرهٔ خارج به رمز همین کاربر نیاز داریم (فقط در همین اجرا استفاده و جایی ذخیره نمی‌شود)."
+EXIT_PASS=$(ask_secret "رمز $EXIT_USER@$EXIT_IP")
 
 if ! command -v sshpass >/dev/null; then
   printf '\n%s\n' "برای اتصال خودکار، بستهٔ کوچک sshpass لازم است."
@@ -232,6 +249,20 @@ if ! command -v sshpass >/dev/null; then
   else
     die "بدون sshpass نمی‌توان رمز را خودکار وارد کرد."
   fi
+fi
+
+printf '\n%s\n' "تست اتصال SSH به $EXIT_USER@$EXIT_IP:$EXIT_PORT …"
+if ! rsh "$EXIT_IP" true 2>/dev/null; then
+  warn "اتصال برقرار نشد. نام کاربری، رمز و پورت SSH را بررسی کنید."
+  die "ورود SSH به سرور خارج ناموفق بود."
+fi
+ok "اتصال SSH برقرار شد"
+
+if [[ $EXIT_USER != root ]]; then
+  if ! rsh "$EXIT_IP" "sudo -n true" 2>/dev/null; then
+    die "کاربر $EXIT_USER اجازهٔ sudo بدون رمز ندارد. با کاربر root وارد شوید یا برای این کاربر NOPASSWD تنظیم کنید."
+  fi
+  ok "کاربر $EXIT_USER با sudo بدون رمز تأیید شد"
 fi
 
 # --------------------------------------------------------- ۳) بررسی DNS ----
@@ -307,16 +338,16 @@ issue_local() {
 
 issue_remote() {
   local dom=$1
-  rsh "$EXIT_IP" "bash -s -- '$dom'" <<'EOS' || die "صدور گواهی روی سرور خارج ناموفق بود (لاگ: /var/log/letsencrypt/letsencrypt.log)."
+  rsh "$EXIT_IP" "bash -s -- '$SUDO' '$dom'" <<'EOS' || die "صدور گواهی روی سرور خارج ناموفق بود (لاگ: /var/log/letsencrypt/letsencrypt.log)."
 set -e
-dom=$1
+sudo=$1; dom=$2
 export DEBIAN_FRONTEND=noninteractive
-command -v certbot >/dev/null || { apt-get update -qq; apt-get install -y -qq certbot; }
+if ! command -v certbot >/dev/null; then $sudo apt-get update -qq; $sudo apt-get install -y -qq certbot; fi
 if ss -H -lnt | awk '{print $4}' | grep -qE '[:.]80$'; then echo "PORT80_BUSY"; exit 3; fi
-certbot certonly --standalone -d "$dom" --non-interactive --agree-tos \
+$sudo certbot certonly --standalone -d "$dom" --non-interactive --agree-tos \
   --register-unsafely-without-email --keep-until-expiring \
   --deploy-hook 'systemctl restart cp-tunnel || true' >/dev/null 2>&1
-test -s "/etc/letsencrypt/live/$dom/fullchain.pem"
+$sudo test -s "/etc/letsencrypt/live/$dom/fullchain.pem"
 echo CERT_OK
 EOS
 }
@@ -366,30 +397,32 @@ ok "پروفایل جفت ساخته شد (upload برای ایران، exit ب�
 step "۷/۸ — نصب روی سرورهای خارج و ایران"
 
 printf '\n%s\n' "۱) آماده‌سازی سرور خارج…"
-rsh "$EXIT_IP" "bash -s -- '$LINK_PORT' '$DOWN_PORT' '$IRAN_IP'" <<'EOS' || die "آماده‌سازی سرور خارج ناموفق بود."
+rsh "$EXIT_IP" "bash -s -- '$SUDO' '$LINK_PORT' '$DOWN_PORT' '$IRAN_IP'" <<'EOS' || die "آماده‌سازی سرور خارج ناموفق بود."
 set -e
-link_port=$1; down_port=$2; iran_ip=$3
+sudo=$1; link_port=$2; down_port=$3; iran_ip=$4
 export DEBIAN_FRONTEND=noninteractive
-for t in curl openssl tar python3 systemctl; do command -v "$t" >/dev/null || apt-get install -y -qq "$t"; done
+missing=''
+for t in curl openssl tar python3 systemctl; do command -v "$t" >/dev/null || missing="$missing $t"; done
+if [ -n "$missing" ]; then echo "MISSING_TOOLS:$missing"; exit 5; fi
 if ss -H -lnt | awk '{print $4}' | grep -qE "[:.]$down_port\$"; then echo "PORT_BUSY:$down_port"; exit 4; fi
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow "$down_port"/tcp >/dev/null
-  ufw allow 80/tcp >/dev/null
-  ufw allow from "$iran_ip" to any port "$link_port" proto tcp >/dev/null
+if command -v ufw >/dev/null && $sudo ufw status 2>/dev/null | grep -q "Status: active"; then
+  $sudo ufw allow "$down_port"/tcp >/dev/null
+  $sudo ufw allow 80/tcp >/dev/null
+  $sudo ufw allow from "$iran_ip" to any port "$link_port" proto tcp >/dev/null
 fi
 echo READY
 EOS
 ok "سرور خارج آماده است (پورت‌ها در ufw باز شد، اگر فعال بود)"
 
 note "کپی پروفایل و اسکریپت نصب به سرور خارج…"
-rsh "$EXIT_IP" "mkdir -p /root/cp-deployment" >/dev/null
-rput "$WORK/cp-deployment/exit" "$EXIT_IP" "/root/cp-deployment/"
-rput "$WORK/cp-install.sh" "$EXIT_IP" "/root/"
+rsh "$EXIT_IP" "mkdir -p /tmp/cp-deployment" >/dev/null
+rput "$WORK/cp-deployment/exit" "$EXIT_IP" "/tmp/cp-deployment/"
+rput "$WORK/cp-install.sh" "$EXIT_IP" "/tmp/"
 ok "فایل‌ها منتقل شدند"
 
 printf '\n%s\n' "۲) نصب گرهٔ خروج روی سرور خارج (چند دقیقه طول می‌کشد)…"
 note "اگر Xray نصب نباشد، نصاب نسخهٔ رسمی را دانلود و بررسی می‌کند."
-rsh_tty "$EXIT_IP" "bash /root/cp-install.sh install /root/cp-deployment/exit '$DOWN_FULL' '$DOWN_KEY'" \
+rsh_tty "$EXIT_IP" "$SUDO bash /tmp/cp-install.sh install /tmp/cp-deployment/exit '$DOWN_FULL' '$DOWN_KEY'" \
   || die "نصب روی سرور خارج ناموفق بود. لاگ: journalctl -u cp-tunnel -n 40"
 ok "گرهٔ خروج نصب شد"
 
@@ -401,10 +434,10 @@ ok "گرهٔ آپلود نصب شد"
 # ------------------------------------------------------- ۸) پنل و تست‌ها ---
 step "۸/۸ — ثبت مسیر پنل و تست نهایی"
 
-if rsh "$EXIT_IP" "cptunnel panel list 2>/dev/null | grep -q '$PANEL_PATH'" 2>/dev/null; then
+if rsh "$EXIT_IP" "$SUDO cptunnel panel list 2>/dev/null | grep -q '$PANEL_PATH'" 2>/dev/null; then
   note "مسیر پنل روی خروج از قبل ثبت بود"
 else
-  rsh "$EXIT_IP" "cptunnel panel add '$PANEL_PATH' '$PANEL_INBOUND'" >/dev/null || warn "ثبت مسیر پنل روی خروج ناموفق بود"
+  rsh "$EXIT_IP" "$SUDO cptunnel panel add '$PANEL_PATH' '$PANEL_INBOUND'" >/dev/null || warn "ثبت مسیر پنل روی خروج ناموفق بود"
 fi
 if cptunnel panel list 2>/dev/null | grep -q "$PANEL_PATH"; then
   note "مسیر پنل روی آپلود از قبل ثبت بود"
@@ -413,7 +446,7 @@ else
 fi
 
 systemctl restart cp-tunnel >/dev/null 2>&1 || true
-rsh "$EXIT_IP" "systemctl restart cp-tunnel" >/dev/null 2>&1 || true
+rsh "$EXIT_IP" "$SUDO systemctl restart cp-tunnel" >/dev/null 2>&1 || true
 sleep 3
 
 fails=0
@@ -438,7 +471,7 @@ fi
 step "ساخت اولین کاربر"
 
 LINK=$(
-  rsh "$EXIT_IP" "cptunnel user add first-user 2>/dev/null || true; cptunnel user link first-user 2>/dev/null" \
+  rsh "$EXIT_IP" "$SUDO cptunnel user add first-user 2>/dev/null || true; $SUDO cptunnel user link first-user 2>/dev/null" \
     | tr -d '\r' | tail -1 || true
 )
 
@@ -461,7 +494,7 @@ cat <<EOF
 ${C_B}قدم‌های بعدی${C_0}
 
 ۱) دیدن داشبورد (از کامپیوتر خودتان):
-   ssh -N -L 19090:127.0.0.1:19080 root@$EXIT_IP
+   ssh -p $EXIT_PORT -N -L 19090:127.0.0.1:19080 $EXIT_USER@$EXIT_IP
    سپس در مرورگر: http://127.0.0.1:19090
 
 ۲) ساخت کاربر جدید (روی سرور خارج):
