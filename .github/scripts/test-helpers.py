@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "auto-install.sh"
-FUNCTIONS = ["valid_ipv4", "valid_domain", "valid_port"]
+FUNCTIONS = ["valid_ipv4", "valid_domain", "valid_port", "split_list"]
 
 CASES = [
     ("valid_ipv4", "45.90.12.34", True),
@@ -48,6 +48,13 @@ def main() -> int:
             f'if [ "$got" != "{want}" ]; then echo "FAIL {func}({value!r}) expected {want} got $got"; fail=1; '
             f'else echo "ok   {func}({value!r})"; fi'
         )
+
+    checks.append(
+        "expected=$'19101\\n19102\\n2053'\n"
+        'got=$(split_list "19101, 19102,,2053")\n'
+        'if [ "$got" != "$expected" ]; then echo "FAIL split_list\n$got"; fail=1; '
+        'else echo "ok   split_list"; fi'
+    )
 
     script = "fail=0\n" + parts + "\n" + "\n".join(checks) + "\nexit $fail\n"
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, encoding="utf-8") as handle:

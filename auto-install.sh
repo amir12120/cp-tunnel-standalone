@@ -73,6 +73,8 @@ valid_ipv4() { [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 valid_domain() { [[ $1 =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$ ]]; }
 valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && (( $1 >= 1 && $1 <= 65535 )); }
 
+split_list() { printf '%s' "$1" | tr -d ' ' | tr ',' '\n' | sed '/^$/d'; }
+
 # ------------------------------------------------------------- ابزار کمکی --
 dns_ip() {
   local dom=$1 ip=''
@@ -237,30 +239,47 @@ while ! valid_port "$DOWN_PORT"; do DOWN_PORT=$(ask "پورت معتبر نیس�
 LINK_PORT=$(ask "پورت اتصال بین دو سرور" 9443)
 while ! valid_port "$LINK_PORT"; do LINK_PORT=$(ask "پورت معتبر نیست (1-65535)"); done
 
-printf '\n%s\n' "حالا بگویید کدام پورت‌ها باید تانل شوند (اینباند پنل روی سرور خارج)."
-note "اگر پنل شما یک اینباند XHTTP روی 127.0.0.1:19101 دارد، همان را وارد کنید. مسیر باید با / شروع شود."
+printf '\n%s\n' "حالا پورت‌هایی که باید تانل شوند را یک‌جا بدهید (اینباندهای پنل روی سرور خارج)."
+note "چند پورت را با کاما جدا کنید، مثل: 19101,19102,2053 — یا فقط یکی."
+
+PORTS_RAW=$(ask "پورت‌های اینباند (با کاما)" "${PANEL_INBOUND##*:}")
 PANEL_PATHS=()
 PANEL_PORTS=()
-
-ask_route() {
-  local path port existing
-  path=$(ask "مسیر (path) اینباند" "$1")
-  while ! [[ $path =~ ^/[A-Za-z0-9/_.-]*$ ]]; do
-    path=$(ask "مسیر باید با / شروع شود و بدون فاصله باشد" "$1")
+while IFS= read -r item; do
+  valid_port "$item" || die "پورت نامعتبر در فهرست: $item (فقط عدد بین 1 تا 65535)"
+  duplicate=0
+  for existing in "${PANEL_PORTS[@]:-}"; do
+    [[ $existing == "$item" ]] && duplicate=1
   done
-  for existing in "${PANEL_PATHS[@]:-}"; do
-    [[ $existing == "$path" ]] && die "مسیر $path قبلاً ثبت شده است."
-  done
-  port=$(ask "پورت لوکال همان اینباند روی سرور خارج" "$2")
-  while ! valid_port "$port"; do port=$(ask "پورت معتبر نیست (1-65535)" "$2"); done
-  PANEL_PATHS+=("$path")
-  PANEL_PORTS+=("$port")
-  ok "تانل: $path → 127.0.0.1:$port"
-}
+  ((duplicate)) || PANEL_PORTS+=("$item")
+done < <(split_list "$PORTS_RAW")
+(( ${#PANEL_PORTS[@]} > 0 )) || die "حداقل یک پورت لازم است."
 
-ask_route "$PANEL_PATH" "${PANEL_INBOUND##*:}"
-while yesno "اینباند/پورت دیگری هم تانل شود؟" n; do
-  ask_route "$PANEL_PATH" "${PANEL_INBOUND##*:}"
+if (( ${#PANEL_PORTS[@]} == 1 )); then
+  PATHS_RAW=$(ask "مسیر (path) این اینباند" "$PANEL_PATH")
+else
+  note "برای هر پورت یک مسیر لازم است. Enter بزنید تا پیش‌فرض ساخته شود."
+  PATHS_RAW=$(ask "مسیرها به همان ترتیب، با کاما" "")
+fi
+
+PATHS=()
+if [[ -n $PATHS_RAW ]]; then
+  while IFS= read -r item; do PATHS+=("$item"); done < <(split_list "$PATHS_RAW")
+  (( ${#PATHS[@]} == ${#PANEL_PORTS[@]} )) \
+    || die "تعداد مسیرها (${#PATHS[@]}) با تعداد پورت‌ها (${#PANEL_PORTS[@]}) یکی نیست."
+else
+  index=0
+  for item in "${PANEL_PORTS[@]}"; do
+    if ((index == 0)); then PATHS+=("$PANEL_PATH"); else PATHS+=("$PANEL_PATH-$item"); fi
+    index=$((index + 1))
+  done
+fi
+
+for index in "${!PANEL_PORTS[@]}"; do
+  route=${PATHS[$index]}
+  [[ $route =~ ^/[A-Za-z0-9/_.-]*$ ]] || die "مسیر نامعتبر: $route (باید با / شروع شود و فاصله نداشته باشد)"
+  PANEL_PATHS+=("$route")
+  ok "تانل: $route → 127.0.0.1:${PANEL_PORTS[$index]}"
 done
 
 printf '\n%s\n' "برای نصب گرهٔ خارج به رمز همین کاربر نیاز داریم (فقط در همین اجرا استفاده و جایی ذخیره نمی‌شود)."
