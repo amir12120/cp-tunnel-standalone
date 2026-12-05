@@ -74,7 +74,19 @@ valid_domain() { [[ $1 =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9](
 valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && (( $1 >= 1 && $1 <= 65535 )); }
 
 # ------------------------------------------------------------- ابزار کمکی --
-dns_ip() { getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1{print $1}'; }
+dns_ip() {
+  local dom=$1 ip=''
+  if command -v getent >/dev/null; then
+    ip=$(getent ahostsv4 "$dom" 2>/dev/null | awk 'NR==1{print $1}')
+  fi
+  if [[ -z $ip ]] && command -v dig >/dev/null; then
+    ip=$(dig +short A "$dom" 2>/dev/null | awk 'NF && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print; exit}')
+  fi
+  if [[ -z $ip ]] && command -v python3 >/dev/null; then
+    ip=$(python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' "$dom" 2>/dev/null || true)
+  fi
+  printf '%s' "$ip"
+}
 
 port_busy_local() { ss -H -lnt 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1$"; }
 
@@ -165,9 +177,12 @@ case "$(uname -m)" in
 esac
 ok "معماری: $ARCH"
 
-for t in curl openssl tar awk ss getent; do
+for t in curl openssl tar awk ss; do
   command -v "$t" >/dev/null || die "ابزار $t نصب نیست. با apt install -y $t نصبش کنید."
 done
+if ! command -v getent >/dev/null && ! command -v dig >/dev/null && ! command -v python3 >/dev/null; then
+  die "برای بررسی DNS یکی از ابزارهای getent، dig یا python3 لازم است."
+fi
 ok "ابزارهای پایه موجودند"
 
 [[ -e /etc/cp-tunnel || -e /usr/local/bin/cptunnel ]] && die \
